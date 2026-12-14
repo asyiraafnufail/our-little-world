@@ -23,55 +23,64 @@ alter table public.special_dates enable row level security;
 -- profiles
 create policy "profiles_select_self_or_partner"
   on public.profiles for select
+  to authenticated
   using (
-    id = auth.uid()
+    id = (select auth.uid())
     or (couple_id is not null and couple_id = public.get_my_couple_id())
   );
 
 create policy "profiles_update_self_only"
   on public.profiles for update
-  using (id = auth.uid())
+  to authenticated
+  using (id = (select auth.uid()))
   with check (
-    id = auth.uid()
+    id = (select auth.uid())
     and couple_id is not distinct from public.get_my_couple_id()
   );
 
 -- couples
 create policy "couples_select_member"
   on public.couples for select
+  to authenticated
   using (id = public.get_my_couple_id());
 
 create policy "couples_update_member"
   on public.couples for update
+  to authenticated
   using (id = public.get_my_couple_id())
   with check (id = public.get_my_couple_id());
 
 -- couple_invitations (read-only for members; mutations via RPC)
 create policy "invitations_select_member"
   on public.couple_invitations for select
+  to authenticated
   using (couple_id = public.get_my_couple_id());
 
 -- memories
 create policy "memories_member_all"
   on public.memories for all
+  to authenticated
   using (couple_id = public.get_my_couple_id())
   with check (couple_id = public.get_my_couple_id());
 
 -- photos
 create policy "photos_member_all"
   on public.photos for all
+  to authenticated
   using (couple_id = public.get_my_couple_id())
   with check (couple_id = public.get_my_couple_id());
 
 -- albums
 create policy "albums_member_all"
   on public.albums for all
+  to authenticated
   using (couple_id = public.get_my_couple_id())
   with check (couple_id = public.get_my_couple_id());
 
 -- album_memories
 create policy "album_memories_member_all"
   on public.album_memories for all
+  to authenticated
   using (
     exists (
       select 1 from public.albums a
@@ -96,6 +105,7 @@ create policy "album_memories_member_all"
 -- special_dates
 create policy "special_dates_member_all"
   on public.special_dates for all
+  to authenticated
   using (couple_id = public.get_my_couple_id())
   with check (couple_id = public.get_my_couple_id());
 
@@ -260,3 +270,12 @@ begin
   return v_inv.couple_id;
 end;
 $$;
+
+revoke all on function public.get_my_couple_id() from public, anon;
+grant execute on function public.get_my_couple_id() to authenticated;
+revoke all on function public.create_couple_space(text) from public, anon;
+grant execute on function public.create_couple_space(text) to authenticated;
+revoke all on function public.create_couple_invitation(integer) from public, anon;
+grant execute on function public.create_couple_invitation(integer) to authenticated;
+revoke all on function public.accept_couple_invitation(text) from public, anon;
+grant execute on function public.accept_couple_invitation(text) to authenticated;

@@ -1,17 +1,46 @@
 import * as SecureStore from 'expo-secure-store';
 
 const CHUNK_SIZE = 1800;
+const memoryFallback = new Map<string, string>();
+let rememberMeEnabled = true;
+
+export function setRememberMePreference(remember: boolean): void {
+  rememberMeEnabled = remember;
+}
+
+export function getRememberMePreference(): boolean {
+  return rememberMeEnabled;
+}
+
+async function deleteSecureChunks(key: string): Promise<void> {
+  const chunkCountRaw = await SecureStore.getItemAsync(`${key}__chunks`);
+  if (chunkCountRaw !== null) {
+    const chunkCount = Number.parseInt(chunkCountRaw, 10);
+    if (Number.isFinite(chunkCount) && chunkCount > 0) {
+      for (let i = 0; i < chunkCount; i += 1) {
+        await SecureStore.deleteItemAsync(`${key}__chunk_${i}`);
+      }
+    }
+    await SecureStore.deleteItemAsync(`${key}__chunks`);
+  }
+  await SecureStore.deleteItemAsync(key);
+}
 
 /**
  * Chunked SecureStore adapter for Supabase Auth sessions.
- * Splits values > 1800 bytes across numbered keys to stay within the
- * iOS/Android 2048-byte SecureStore limit.
+ * When Remember Me is enabled, splits values > 1800 bytes across numbered keys.
+ * When Remember Me is disabled, keeps the session in memory only.
  */
 export const secureStorageAdapter = {
   async getItem(key: string): Promise<string | null> {
+    if (!rememberMeEnabled && memoryFallback.has(key)) {
+      return memoryFallback.get(key) ?? null;
+    }
+
     const chunkCountRaw = await SecureStore.getItemAsync(`${key}__chunks`);
     if (chunkCountRaw === null) {
-      return SecureStore.getItemAsync(key);
+      const direct = await SecureStore.getItemAsync(key);
+      return direct ?? memoryFallback.get(key) ?? null;
     }
 
     const chunkCount = Number.parseInt(chunkCountRaw, 10);
@@ -31,7 +60,13 @@ export const secureStorageAdapter = {
   },
 
   async setItem(key: string, value: string): Promise<void> {
-    await this.removeItem(key);
+    await deleteSecureChunks(key);
+    memoryFallback.delete(key);
+
+    if (!rememberMeEnabled) {
+      memoryFallback.set(key, value);
+      return;
+    }
 
     if (value.length <= CHUNK_SIZE) {
       await SecureStore.setItemAsync(key, value);
@@ -47,16 +82,7 @@ export const secureStorageAdapter = {
   },
 
   async removeItem(key: string): Promise<void> {
-    const chunkCountRaw = await SecureStore.getItemAsync(`${key}__chunks`);
-    if (chunkCountRaw !== null) {
-      const chunkCount = Number.parseInt(chunkCountRaw, 10);
-      if (Number.isFinite(chunkCount) && chunkCount > 0) {
-        for (let i = 0; i < chunkCount; i += 1) {
-          await SecureStore.deleteItemAsync(`${key}__chunk_${i}`);
-        }
-      }
-      await SecureStore.deleteItemAsync(`${key}__chunks`);
-    }
-    await SecureStore.deleteItemAsync(key);
+    memoryFallback.delete(key);
+    await deleteSecureChunks(key);
   },
 };
